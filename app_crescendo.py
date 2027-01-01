@@ -6,8 +6,9 @@ from moteur import *
 st.set_page_config(page_title="Simulateur Crescendo FDJ", layout="wide")
 st.title("🎲 Analyse, Générateur & Historique : Crescendo FDJ")
 
-if "grilles_filtrees" not in st.session_state:
-    st.session_state.grilles_filtrees = []
+for key, val in [("grilles_filtrees", []), ("chauds", []), ("retards", [])]:
+    if key not in st.session_state:
+        st.session_state[key] = val
 
 st.sidebar.header("⚙️ Paramètres")
 nb_grilles = st.sidebar.slider("Grilles jouées / tirage", 1, 50, 5)
@@ -24,18 +25,36 @@ tab_gen, tab_hist, tab1, tab2, tab3 = st.tabs(["🎯 Générateur", "📂 Histor
 
 with tab_gen:
     st.subheader("Générateur de grilles avec filtres statistiques")
+    if st.session_state.chauds:
+        st.info(f"🔥 **Top 5 Chauds (historique) :** {st.session_state.chauds}  |  ❄️ **Top 5 En retard :** {st.session_state.retards}")
     c1, c2 = st.columns(2)
     with c1:
         pairs_ok = st.multiselect("Numéros PAIRS autorisés", list(range(11)), default=[4, 5, 6])
         petits_ok = st.multiselect("PETITS numéros (1–12) autorisés", list(range(11)), default=[4, 5, 6])
+        preset = st.radio("Option Historique FDJ", ["Aucun filtre chaud/retard", "Inclure les 5 numéros CHAUDS", "Inclure les 5 numéros EN RETARD", "Exclure les 5 numéros EN RETARD"], disabled=not bool(st.session_state.chauds))
     with c2:
         somme_ok = st.slider("Somme des 10 numéros (Moyenne = 130)", 55, 205, (110, 150), step=5)
         max_c = st.selectbox("Suite consécutive max", [2, 3, 4, 5, 10], index=1)
         lettre_mode = st.selectbox("Lettre bonus", ["Aléatoire"] + LETTRES_FDJ)
+        inclus_perso = st.multiselect("Forcer d'autres numéros (max 10 au total)", list(range(1, 26)))
+        exclus_perso = st.multiselect("Exclure des numéros", list(range(1, 26)))
+
+    inclus_tot = set(inclus_perso)
+    exclus_tot = set(exclus_perso)
+    if preset == "Inclure les 5 numéros CHAUDS": inclus_tot.update(st.session_state.chauds)
+    elif preset == "Inclure les 5 numéros EN RETARD": inclus_tot.update(st.session_state.retards)
+    elif preset == "Exclure les 5 numéros EN RETARD": exclus_tot.update(st.session_state.retards)
+
     if st.button("✨ Générer mes grilles", type="primary", use_container_width=True):
-        if pairs_ok and petits_ok:
-            st.session_state.grilles_filtrees = generer_grilles(nb_grilles, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode)
-            st.rerun()
+        if len(inclus_tot) > 10 or inclus_tot & exclus_tot:
+            st.error("Conflit entre les numéros forcés et exclus (ou plus de 10 numéros forcés).")
+        elif pairs_ok and petits_ok:
+            res = generer_grilles(nb_grilles, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode, inclus_tot, exclus_tot)
+            if not res:
+                st.warning("Aucune grille trouvée avec cette combinaison de filtres. Élargissez vos plages.")
+            else:
+                st.session_state.grilles_filtrees = res
+                st.rerun()
     if st.session_state.grilles_filtrees:
         df_g = pd.DataFrame([{"Grille": f"#{i}", "Numéros": " - ".join(f"{n:02d}" for n in g["nums"]), "Lettre": g["lettre"], "Pairs/Impairs": f"{g['pairs']}P/{10-g['pairs']}I", "Somme": g["somme"]} for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
         st.dataframe(df_g, use_container_width=True, hide_index=True)
@@ -49,9 +68,11 @@ with tab_hist:
             st.error(err)
         else:
             nb_t = len(tirages_hist)
-            st.success(f"✅ {nb_t} tirages chargés (Dernier : {tirages_hist[0]['date']} à {tirages_hist[0]['heure']})")
             freq = {n: sum(1 for t in tirages_hist if n in t["nums"]) for n in range(1, 26)}
             ecart = {n: next((i for i, t in enumerate(tirages_hist) if n in t["nums"]), nb_t) for n in range(1, 26)}
+            st.session_state.chauds = sorted(sorted(freq, key=freq.get, reverse=True)[:5])
+            st.session_state.retards = sorted(sorted(ecart, key=ecart.get, reverse=True)[:5])
+            st.success(f"✅ {nb_t} tirages analysés | 🔥 Chauds : {st.session_state.chauds} | ❄️ En retard : {st.session_state.retards}")
             df_s = pd.DataFrame([{"Numéro": f"{n:02d}", "Sorties": freq[n], "Fréquence (%)": round(freq[n]/nb_t*100, 1), "Écart": ecart[n]} for n in range(1, 26)])
             col1, col2 = st.columns(2)
             col1.dataframe(df_s, use_container_width=True, hide_index=True)
