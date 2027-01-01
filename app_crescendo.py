@@ -1,4 +1,3 @@
-import io
 import streamlit as st
 import random
 import pandas as pd
@@ -61,17 +60,15 @@ with tab_gen:
         df_g = pd.DataFrame([{"Grille": f"#{i}", "Numéros": " - ".join(f"{n:02d}" for n in g["nums"]), "Lettre": g["lettre"], "Pairs/Impairs": f"{g['pairs']}P/{10-g['pairs']}I", "Somme": g["somme"]} for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
         st.dataframe(df_g, use_container_width=True, hide_index=True)
 
-        # --- BOUTONS DE TÉLÉCHARGEMENT CSV & EXCEL ---
+        # --- BOUTONS DE TÉLÉCHARGEMENT NATIFS (CSV TABLEUR & TEXTE) ---
         df_export = pd.DataFrame([{"Grille": i, **{f"Boule_{j+1}": n for j, n in enumerate(g["nums"])}, "Lettre": g["lettre"], "Pairs": g["pairs"], "Petits": g["petits"], "Somme": g["somme"]} for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
         col_dl1, col_dl2 = st.columns(2)
         with col_dl1:
             csv_data = df_export.to_csv(index=False, sep=";").encode("utf-8-sig")
-            st.download_button("📥 Télécharger en CSV (.csv)", data=csv_data, file_name="grilles_crescendo.csv", mime="text/csv", use_container_width=True)
+            st.download_button("📥 Télécharger pour Excel / Sheets (.csv)", data=csv_data, file_name="grilles_crescendo.csv", mime="text/csv", use_container_width=True)
         with col_dl2:
-            buf_xlsx = io.BytesIO()
-            with pd.ExcelWriter(buf_xlsx, engine="openpyxl") as writer:
-                df_export.to_excel(writer, index=False, sheet_name="Grilles_Crescendo")
-            st.download_button("📊 Télécharger en Excel (.xlsx)", data=buf_xlsx.getvalue(), file_name="grilles_crescendo.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+            txt_lines = [f"Grille #{i} : {' - '.join(f'{n:02d}' for n in g['nums'])} + Lettre {g['lettre']} (Somme: {g['somme']})" for i, g in enumerate(st.session_state.grilles_filtrees, 1)]
+            st.download_button("📄 Télécharger en format Texte (.txt)", data="\n".join(txt_lines).encode("utf-8"), file_name="grilles_crescendo.txt", mime="text/plain", use_container_width=True)
 
 with tab_hist:
     st.subheader("Analyse d'un fichier historique officiel FDJ (.csv ou .zip)")
@@ -138,4 +135,3 @@ with tab3:
         p_fr = 1 - ((1 - (1 / TOTAL_COMBOS)) ** affluence)
         for h in HORAIRES_SAMEDI:
             t_nums, t_let = set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)
-            g_h = sum(calculer_gain(len(gn & t_nums), gl == t_let, jp) for gn, gl in grilles)
