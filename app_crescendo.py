@@ -3,7 +3,6 @@ import math
 import random
 import pandas as pd
 
-# Configuration adaptée à l'écran de tablette
 st.set_page_config(page_title="Simulateur Crescendo FDJ", layout="wide")
 
 st.title("🎲 Analyse, Générateur & Gains : Crescendo FDJ")
@@ -15,7 +14,7 @@ DRAWN_NUMS = 10
 LETTRES_FDJ = ["S", "A", "M", "E", "D", "I"]
 NB_LETTRES = len(LETTRES_FDJ)
 PRIX_GRILLE = 1.0
-TOTAL_COMBOS = math.comb(TOTAL_NUMS, DRAWN_NUMS)  # 3 268 760
+TOTAL_COMBOS = math.comb(TOTAL_NUMS, DRAWN_NUMS)
 HORAIRES_SAMEDI = ["13h00", "14h00", "15h00", "16h00", "17h00", "18h00", "19h00"]
 
 GAINS_FIXES = {
@@ -29,12 +28,10 @@ GAINS_FIXES = {
     (6, False): 1.0,
 }
 
-# Initialisation de la mémoire pour conserver les grilles générées entre les onglets
 if "grilles_filtrees" not in st.session_state:
     st.session_state.grilles_filtrees = []
 
 def calculer_gain(bons_numeros, bonne_lettre, jackpot_actuel):
-    """Calcule le gain en euros d'une grille selon le règlement FDJ"""
     if bons_numeros == 10:
         return float(jackpot_actuel)
     elif bons_numeros >= 6:
@@ -44,12 +41,10 @@ def calculer_gain(bons_numeros, bonne_lettre, jackpot_actuel):
     return 0.0
 
 def proba_exacte_numeros(k):
-    """Probabilité d'avoir exactement k bons numéros parmi 10"""
     cas_favorables = math.comb(DRAWN_NUMS, k) * math.comb(TOTAL_NUMS - DRAWN_NUMS, DRAWN_NUMS - k)
     return cas_favorables / TOTAL_COMBOS
 
 def max_consecutifs(grille_triee):
-    """Calcule la plus longue suite de numéros consécutifs dans une grille"""
     max_seq = 1
     seq_actuelle = 1
     for i in range(1, len(grille_triee)):
@@ -61,7 +56,6 @@ def max_consecutifs(grille_triee):
     return max_seq
 
 def generer_grilles_filtrees(nb, pairs_autorises, petits_autorises, plage_somme, max_consec, lettre_fixe):
-    """Génère des grilles respectant strictement les filtres statistiques"""
     grilles_valides = []
     tentatives = 0
     max_tentatives = nb * 5000
@@ -101,7 +95,7 @@ def generer_grilles_filtrees(nb, pairs_autorises, petits_autorises, plage_somme,
 
     return grilles_valides, tentatives
 
-# --- BARRE LATÉRALE (CONTRÔLES TACTILES) ---
+# --- BARRE LATÉRALE ---
 st.sidebar.header("⚙️ Paramètres généraux")
 nb_grilles = st.sidebar.slider("Nombre de grilles jouées / tirage", min_value=1, max_value=50, value=5, step=1)
 nb_simulations = st.sidebar.select_slider(
@@ -130,7 +124,7 @@ tab_gen, tab1, tab2, tab3 = st.tabs([
     "📅 Journée du Samedi"
 ])
 
-# === ONGLET 0 : GÉNÉRATEUR DE GRILLES AVEC FILTRES STATISTIQUES ===
+# === ONGLET 1 : GÉNÉRATEUR FILTRÉ ===
 with tab_gen:
     st.subheader("Générateur de grilles optimisées (Filtres statistiques)")
     st.markdown(
@@ -153,7 +147,7 @@ with tab_gen:
 
     with col_f2:
         somme_range = st.slider(
-            "Plage de la SOMME des 10 numéros (Min théorique : 55 | Max : 205)",
+            "Plage de la SOMME des 10 numéros (Min : 55 | Max : 205)",
             min_value=55, max_value=205, value=(110, 150), step=5
         )
         c_sub1, c_sub2 = st.columns(2)
@@ -178,10 +172,7 @@ with tab_gen:
                 nb_grilles, pairs_choisis, petits_choisis, somme_range, max_consec_autorise, choix_lettre
             )
             if len(grilles_gen) < nb_grilles:
-                st.warning(
-                    f"Seulement {len(grilles_gen)} grille(s) trouvée(s) après {essais:,} essais. "
-                    "Élargissez un peu vos filtres pour obtenir plus de grilles."
-                )
+                st.warning(f"Seulement {len(grilles_gen)} grille(s) trouvée(s) après {essais:,} essais.")
             st.session_state.grilles_filtrees = grilles_gen
             st.rerun()
 
@@ -200,9 +191,8 @@ with tab_gen:
                 "Suite max": g["consec"]
             })
         st.dataframe(pd.DataFrame(affichage_grilles), use_container_width=True, hide_index=True)
-        st.info("💡 Ces grilles sont enregistrées en mémoire : ouvrez l'onglet **Simulateur Global** ou **Journée du Samedi** pour les tester !")
 
-# === ONGLET 1 : TABLEAU OFFICIEL ===
+# === ONGLET 2 : TABLEAU OFFICIEL ===
 with tab1:
     st.subheader("Tableau officiel des 10 rangs de gains (mise : 1 €)")
     rangs_data = []
@@ -239,7 +229,7 @@ with tab1:
 
     st.dataframe(pd.DataFrame(rangs_data), use_container_width=True, hide_index=True)
 
-# === ONGLET 2 : SIMULATEUR GLOBAL MONTE-CARLO ===
+# === ONGLET 3 : SIMULATEUR GLOBAL MONTE-CARLO ===
 with tab2:
     utiliser_filtrees = False
     if st.session_state.grilles_filtrees:
@@ -256,3 +246,25 @@ with tab2:
 
     if st.button("🚀 Lancer la simulation globale", type="primary", use_container_width=True):
         if utiliser_filtrees:
+            mes_grilles = [(set(g["nums"]), g["lettre"]) for g in st.session_state.grilles_filtrees]
+        else:
+            mes_grilles = [
+                (set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ))
+                for _ in range(nb_grilles)
+            ]
+
+        total_gains = 0.0
+        grilles_gagnantes = 0
+        gains_par_categorie = {
+            "1 € (Rang 9 & 10)": 0,
+            "2 € (Rang 8)": 0,
+            "7 € à 14 € (Rang 6 & 7)": 0,
+            "50 € à 100 € (Rang 4 & 5)": 0,
+            "500 € à 1 000 € (Rang 2 & 3)": 0,
+            "Jackpot (Rang 1)": 0
+        }
+
+        progress_bar = st.progress(0)
+        step_progress = max(1, nb_simulations // 20)
+
+        for i in range(nb_simulations):
