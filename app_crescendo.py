@@ -1,10 +1,12 @@
 import streamlit as st
 import math
 import random
+import zipfile
+import io
 import pandas as pd
 
 st.set_page_config(page_title="Simulateur Crescendo FDJ", layout="wide")
-st.title("🎲 Analyse, Générateur & Gains : Crescendo FDJ")
+st.title("🎲 Analyse, Générateur & Historique : Crescendo FDJ")
 
 TOTAL_NUMS, DRAWN_NUMS, PRIX_GRILLE = 25, 10, 1.0
 LETTRES_FDJ = ["S", "A", "M", "E", "D", "I"]
@@ -50,6 +52,54 @@ def generer_grilles(nb, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode):
         res.append({"nums": cand, "lettre": let, "pairs": nb_p, "petits": nb_pet, "somme": som, "consec": max_consecutifs(cand)})
     return res
 
+def charger_historique_fdj(uploaded_file):
+    raw_bytes = uploaded_file.read()
+    if uploaded_file.name.lower().endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as z:
+            csv_names = [f for f in z.namelist() if f.lower().endswith(".csv")]
+            if not csv_names:
+                return None, "Aucun fichier CSV trouvé dans l'archive ZIP."
+            raw_bytes = z.read(csv_names[0])
+
+    df = None
+    for enc in ["utf-8", "latin-1", "cp1252"]:
+        try:
+            df = pd.read_csv(io.BytesIO(raw_bytes), sep=None, engine="python", encoding=enc)
+            break
+        except Exception:
+            continue
+    if df is None or df.empty:
+        return None, "Impossible de lire le fichier CSV."
+
+    cols_boules = [c for c in df.columns if "boule" in c.lower() or "num" in c.lower()]
+    if len(cols_boules) < 10:
+        cols_boules = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and df[c].dropna().between(1, 25).all()]
+    if len(cols_boules) < 10:
+        return None, "Colonnes des 10 numéros non détectées dans ce fichier."
+
+    cols_boules = cols_boules[:10]
+    col_lettre = next((c for c in df.columns if "lettre" in c.lower() or "chance" in c.lower() or "signe" in c.lower()), None)
+    if col_lettre is None:
+        for c in df.columns:
+            vals = set(df[c].dropna().astype(str).str.strip().str.upper().unique())
+            if vals and vals.issubset(set(LETTRES_FDJ)):
+                col_lettre = c
+                break
+
+    tirages = []
+    for _, row in df.iterrows():
+        try:
+            nums = sorted([int(row[c]) for c in cols_boules])
+            if len(set(nums)) == 10 and all(1 <= n <= 25 for n in nums):
+                let = str(row[col_lettre]).strip().upper() if col_lettre and pd.notna(row[col_lettre]) else ""
+                tirages.append({"nums": nums, "lettre": let})
+        except Exception:
+            continue
+
+    if not tirages:
+        return None, "Aucun tirage valide (10 numéros entre 1 et 25) n'a pu être extrait."
+    return tirages, None
+
 # --- BARRE LATÉRALE ---
 st.sidebar.header("⚙️ Paramètres")
 nb_grilles = st.sidebar.slider("Grilles jouées / tirage", 1, 50, 5)
@@ -62,7 +112,13 @@ if st.session_state.grilles_filtrees:
         st.session_state.grilles_filtrees = []
         st.rerun()
 
-tab_gen, tab1, tab2, tab3 = st.tabs(["🎯 Générateur Filtré", "📊 Rangs & Gains", "💶 Simulateur Global", "📅 Samedi (7 tirages)"])
+tab_gen, tab_hist, tab1, tab2, tab3 = st.tabs([
+    "🎯 Générateur",
+    "📂 Historique FDJ",
+    "📊 Rangs & Gains",
+    "💶 Simulateur Global",
+    "📅 Samedi (7 tirages)"
+])
 
 # === ONGLET 1 : GÉNÉRATEUR ===
 with tab_gen:
@@ -94,75 +150,70 @@ with tab_gen:
         } for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
         st.dataframe(df_g, use_container_width=True, hide_index=True)
 
-# === ONGLET 2 : RANGS OFFICIELS ===
-with tab1:
-    st.subheader("Les 10 rangs officiels FDJ (mise : 1 €)")
-    rangs = [
-        ("Rang 1 (Jackpot)", 10, None, f"{jackpot_fixe:,} €".replace(",", " ")),
-        ("Rang 2", 9, True, "1 000 €"), ("Rang 3", 9, False, "500 €"),
-        ("Rang 4", 8, True, "100 €"), ("Rang 5", 8, False, "50 €"),
-        ("Rang 6", 7, True, "14 €"), ("Rang 7", 7, False, "7 €"),
-        ("Rang 8", 6, True, "2 €"), ("Rang 9", 6, False, "1 €"),
-        ("Rang 10 (Remboursement)", "0 à 5", True, "1 €")
-    ]
-    rows = []
-    for nom, nums, let, gain_txt in rangs:
-        p = proba_k(10) if nums == 10 else (sum(proba_k(k) for k in range(6)) / 6 if nums == "0 à 5" else proba_k(nums) * (1/6 if let else 5/6))
-        rows.append({"Rang": nom, "Bons numéros": f"{nums}/10", "Lettre": "Indifférent" if let is None else ("Oui" if let else "Non"), "Gain": gain_txt, "1 chance sur": f"{round(1/p):,}".replace(",", " ")})
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+# === ONGLET 2 : ANALYSE HISTORIQUE FDJ ===
+with tab_hist:
+    st.subheader("Analyse d'un fichier historique officiel FDJ (.csv ou .zip)")
+    st.markdown("Importez le fichier historique téléchargé depuis le site de la FDJ pour analyser les fréquences réelles et tester vos grilles.")
+    fichier_fdj = st.file_uploader("Choisir le fichier CSV ou ZIP FDJ", type=["csv", "zip"])
 
-# === ONGLET 3 : SIMULATEUR GLOBAL ===
-with tab2:
-    use_f = st.checkbox(f"Utiliser mes {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s)", value=True, key="g_chk") if st.session_state.grilles_filtrees else False
-    nb_g = len(st.session_state.grilles_filtrees) if use_f else nb_grilles
-    mise_tot = nb_g * PRIX_GRILLE * nb_simu
-    st.subheader(f"Simulation sur {nb_simu:,} tirages (Mise : {mise_tot:,.0f} €)".replace(",", " "))
+    if fichier_fdj is not None:
+        tirages_hist, err = charger_historique_fdj(fichier_fdj)
+        if err:
+            st.error(err)
+        else:
+            nb_t = len(tirages_hist)
+            freq_nums = {n: 0 for n in range(1, 26)}
+            ecart_nums = {n: 0 for n in range(1, 26)}
+            trouve_ecart = {n: False for n in range(1, 26)}
+            freq_lettres = {l: 0 for l in LETTRES_FDJ}
+            sommes_hist = []
 
-    if st.button("🚀 Lancer la simulation", type="primary", use_container_width=True):
-        grilles = [(set(g["nums"]), g["lettre"]) for g in st.session_state.grilles_filtrees] if use_f else [(set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)) for _ in range(nb_grilles)]
-        tot_gains, gag = 0.0, 0
-        cats = {"1 €": 0, "2 €": 0, "7-14 €": 0, "50-100 €": 0, "500-1000 €": 0, "Jackpot": 0}
-        for _ in range(nb_simu):
-            t_nums, t_let = set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)
-            for gn, gl in grilles:
-                gain = calculer_gain(len(gn & t_nums), gl == t_let, jackpot_fixe)
-                if gain > 0:
-                    tot_gains += gain
-                    gag += 1
-                    k = "1 €" if gain == 1 else ("2 €" if gain == 2 else ("7-14 €" if gain in (7, 14) else ("50-100 €" if gain in (50, 100) else ("500-1000 €" if gain in (500, 1000) else "Jackpot"))))
-                    cats[k] += 1
-        net = tot_gains - mise_tot
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Mise", f"{mise_tot:,.0f} €".replace(",", " "))
-        m2.metric("Gains", f"{tot_gains:,.0f} €".replace(",", " "))
-        m3.metric("Bilan Net", f"{net:+,.0f} €".replace(",", " "), delta=f"TRJ : {(tot_gains/mise_tot)*100:.1f}%")
-        m4.metric("Taux de gain", f"{(gag/(nb_simu*nb_g))*100:.2f}%")
-        st.bar_chart(pd.DataFrame({"Gain": list(cats.keys()), "Occurrences": list(cats.values())}).set_index("Gain"))
+            for idx, t in enumerate(tirages_hist):
+                sommes_hist.append(sum(t["nums"]))
+                if t["lettre"] in freq_lettres:
+                    freq_lettres[t["lettre"]] += 1
+                for n in t["nums"]:
+                    freq_nums[n] += 1
+                    if not trouve_ecart[n]:
+                        ecart_nums[n] = idx
+                        trouve_ecart[n] = True
 
-# === ONGLET 4 : JOURNÉE DU SAMEDI ===
-with tab3:
-    use_fs = st.checkbox(f"Jouer mes {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s)", value=True, key="s_chk") if st.session_state.grilles_filtrees else False
-    affluence = st.slider("Grilles jouées en France par tirage", 50000, 1000000, 350000, step=50000)
-    nb_gs = len(st.session_state.grilles_filtrees) if use_fs else nb_grilles
+            for n in range(1, 26):
+                if not trouve_ecart[n]:
+                    ecart_nums[n] = nb_t
 
-    if st.button("🗓️ Simuler mon samedi (7 tirages)", type="primary", use_container_width=True):
-        jp, solde, hist = 100000.0, 0.0, []
-        grilles = [(set(g["nums"]), g["lettre"]) for g in st.session_state.grilles_filtrees] if use_fs else [(set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)) for _ in range(nb_grilles)]
-        p_fr = 1 - ((1 - (1 / TOTAL_COMBOS)) ** affluence)
-        for h in HORAIRES_SAMEDI:
-            t_nums, t_let = set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)
-            g_h, best, jp_moi = 0.0, 0, False
-            for gn, gl in grilles:
-                b = len(gn & t_nums)
-                best = max(best, b)
-                if b == 10:
-                    jp_moi = True
-                g_h += calculer_gain(b, gl == t_let, jp)
-            solde += g_h - (nb_gs * PRIX_GRILLE)
-            tombe = jp_moi or (random.random() < p_fr)
-            hist.append({"Heure": h, "Jackpot": f"{jp:,.0f} €".replace(",", " "), "Statut": "🏆 Tombé" if tombe else "📈 +100k", "Score max": f"{best}/10", "Gains": f"{g_h:.0f} €", "Solde cumulé": solde})
-            jp = 100000.0 if tombe else min(700000.0, jp + 100000.0)
-        df_s = pd.DataFrame(hist)
-        st.metric("Bilan final à 19h00", f"{solde:+,.0f} €".replace(",", " "))
-        st.dataframe(df_s, use_container_width=True, hide_index=True)
-        st.line_chart(df_s.set_index("Heure")["Solde cumulé"])
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Tirages analysés", f"{nb_t:,}".replace(",", " "))
+            k2.metric("Somme moyenne réelle", f"{sum(sommes_hist)/nb_t:.1f}", delta="Théorique : 130.0")
+            num_top = max(freq_nums, key=freq_nums.get)
+            k3.metric("Numéro le plus sorti", f"N° {num_top:02d}", delta=f"{freq_nums[num_top]} sorties ({freq_nums[num_top]/nb_t*100:.1f}%)")
+
+            df_stats = pd.DataFrame([{
+                "Numéro": f"{n:02d}",
+                "Sorties": freq_nums[n],
+                "Fréquence (%)": round((freq_nums[n] / nb_t) * 100, 1),
+                "Écart actuel": ecart_nums[n]
+            } for n in range(1, 26)])
+
+            col_h1, col_h2 = st.columns([1, 1])
+            with col_h1:
+                st.markdown("**Tableau détaillé par numéro (cliquez sur une colonne pour trier)**")
+                st.dataframe(df_stats, use_container_width=True, hide_index=True)
+            with col_h2:
+                st.markdown("**Fréquence de sortie des 25 numéros**")
+                st.bar_chart(df_stats.set_index("Numéro")["Sorties"])
+                if sum(freq_lettres.values()) > 0:
+                    st.markdown("**Sorties par lettre (S, A, M, E, D, I)**")
+                    st.bar_chart(pd.DataFrame({"Lettre": list(freq_lettres.keys()), "Sorties": list(freq_lettres.values())}).set_index("Lettre"))
+
+            if st.session_state.grilles_filtrees:
+                st.markdown("---")
+                st.markdown(f"**Test rétroactif de vos {len(st.session_state.grilles_filtrees)} grille(s) générée(s) sur ces {nb_t} tirages réels**")
+                if st.button("⏪ Calculer les gains passés de mes grilles", use_container_width=True):
+                    mise_h = len(st.session_state.grilles_filtrees) * nb_t * PRIX_GRILLE
+                    gains_h = 0.0
+                    for t in tirages_hist:
+                        t_set = set(t["nums"])
+                        for g in st.session_state.grilles_filtrees:
+                            gains_h += calculer_gain(len(set(g["nums"]) & t_set), g["lettre"] == t["lettre"], jackpot_fixe)
+                    c_r1, c_r2, c_r3 = st.columns(3)
