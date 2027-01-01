@@ -4,267 +4,165 @@ import random
 import pandas as pd
 
 st.set_page_config(page_title="Simulateur Crescendo FDJ", layout="wide")
-
 st.title("🎲 Analyse, Générateur & Gains : Crescendo FDJ")
-st.markdown("Modélisation mathématique, filtres statistiques et bilan financier (10 numéros parmi 25 + 1 lettre parmi 6)")
 
-# --- CONSTANTES & RÈGLEMENT OFFICIEL FDJ ---
-TOTAL_NUMS = 25
-DRAWN_NUMS = 10
+TOTAL_NUMS, DRAWN_NUMS, PRIX_GRILLE = 25, 10, 1.0
 LETTRES_FDJ = ["S", "A", "M", "E", "D", "I"]
-NB_LETTRES = len(LETTRES_FDJ)
-PRIX_GRILLE = 1.0
 TOTAL_COMBOS = math.comb(TOTAL_NUMS, DRAWN_NUMS)
 HORAIRES_SAMEDI = ["13h00", "14h00", "15h00", "16h00", "17h00", "18h00", "19h00"]
-
-GAINS_FIXES = {
-    (9, True): 1000.0,
-    (9, False): 500.0,
-    (8, True): 100.0,
-    (8, False): 50.0,
-    (7, True): 14.0,
-    (7, False): 7.0,
-    (6, True): 2.0,
-    (6, False): 1.0,
-}
+GAINS_FIXES = {(9, True): 1000.0, (9, False): 500.0, (8, True): 100.0, (8, False): 50.0, (7, True): 14.0, (7, False): 7.0, (6, True): 2.0, (6, False): 1.0}
 
 if "grilles_filtrees" not in st.session_state:
     st.session_state.grilles_filtrees = []
 
-def calculer_gain(bons_numeros, bonne_lettre, jackpot_actuel):
-    if bons_numeros == 10:
-        return float(jackpot_actuel)
-    elif bons_numeros >= 6:
-        return GAINS_FIXES[(bons_numeros, bonne_lettre)]
-    elif bonne_lettre:
-        return 1.0
-    return 0.0
+def calculer_gain(bons, lettre_ok, jackpot):
+    if bons == 10:
+        return float(jackpot)
+    if bons >= 6:
+        return GAINS_FIXES[(bons, lettre_ok)]
+    return 1.0 if lettre_ok else 0.0
 
-def proba_exacte_numeros(k):
-    cas_favorables = math.comb(DRAWN_NUMS, k) * math.comb(TOTAL_NUMS - DRAWN_NUMS, DRAWN_NUMS - k)
-    return cas_favorables / TOTAL_COMBOS
+def proba_k(k):
+    return (math.comb(DRAWN_NUMS, k) * math.comb(TOTAL_NUMS - DRAWN_NUMS, DRAWN_NUMS - k)) / TOTAL_COMBOS
 
-def max_consecutifs(grille_triee):
-    max_seq = 1
-    seq_actuelle = 1
-    for i in range(1, len(grille_triee)):
-        if grille_triee[i] == grille_triee[i - 1] + 1:
-            seq_actuelle += 1
-            max_seq = max(max_seq, seq_actuelle)
-        else:
-            seq_actuelle = 1
-    return max_seq
+def max_consecutifs(g):
+    m = c = 1
+    for i in range(1, len(g)):
+        c = c + 1 if g[i] == g[i - 1] + 1 else 1
+        m = max(m, c)
+    return m
 
-def generer_grilles_filtrees(nb, pairs_autorises, petits_autorises, plage_somme, max_consec, lettre_fixe):
-    grilles_valides = []
-    tentatives = 0
-    max_tentatives = nb * 5000
-
-    while len(grilles_valides) < nb and tentatives < max_tentatives:
-        tentatives += 1
-        candidat = sorted(random.sample(range(1, TOTAL_NUMS + 1), DRAWN_NUMS))
-
-        nb_pairs = sum(1 for n in candidat if n % 2 == 0)
-        if nb_pairs not in pairs_autorises:
+def generer_grilles(nb, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode):
+    res, essais = [], 0
+    while len(res) < nb and essais < nb * 5000:
+        essais += 1
+        cand = sorted(random.sample(range(1, 26), 10))
+        nb_p = sum(1 for n in cand if n % 2 == 0)
+        nb_pet = sum(1 for n in cand if n <= 12)
+        som = sum(cand)
+        if nb_p not in pairs_ok or nb_pet not in petits_ok:
             continue
-
-        nb_petits = sum(1 for n in candidat if n <= 12)
-        if nb_petits not in petits_autorises:
+        if not (somme_ok[0] <= som <= somme_ok[1]) or max_consecutifs(cand) > max_c:
             continue
-
-        somme = sum(candidat)
-        if not (plage_somme[0] <= somme <= plage_somme[1]):
+        if any(g["nums"] == cand for g in res):
             continue
-
-        if max_consecutifs(candidat) > max_consec:
-            continue
-
-        set_candidat = tuple(candidat)
-        if any(tuple(g["nums"]) == set_candidat for g in grilles_valides):
-            continue
-
-        lettre = random.choice(LETTRES_FDJ) if lettre_fixe == "Aléatoire (S,A,M,E,D,I)" else lettre_fixe
-        grilles_valides.append({
-            "nums": candidat,
-            "lettre": lettre,
-            "pairs": nb_pairs,
-            "petits": nb_petits,
-            "somme": somme,
-            "consec": max_consecutifs(candidat)
-        })
-
-    return grilles_valides, tentatives
+        let = random.choice(LETTRES_FDJ) if lettre_mode == "Aléatoire" else lettre_mode
+        res.append({"nums": cand, "lettre": let, "pairs": nb_p, "petits": nb_pet, "somme": som, "consec": max_consecutifs(cand)})
+    return res
 
 # --- BARRE LATÉRALE ---
-st.sidebar.header("⚙️ Paramètres généraux")
-nb_grilles = st.sidebar.slider("Nombre de grilles jouées / tirage", min_value=1, max_value=50, value=5, step=1)
-nb_simulations = st.sidebar.select_slider(
-    "Nombre de tirages (Onglet 3)",
-    options=[100, 1000, 10000, 50000, 100000],
-    value=10000
-)
-jackpot_moyen = st.sidebar.select_slider(
-    "Montant du Jackpot fixe",
-    options=[100000, 200000, 300000, 400000, 500000, 600000, 700000],
-    value=300000,
-    format_func=lambda x: f"{x:,} €".replace(",", " ")
-)
+st.sidebar.header("⚙️ Paramètres")
+nb_grilles = st.sidebar.slider("Grilles jouées / tirage", 1, 50, 5)
+nb_simu = st.sidebar.select_slider("Tirages (Simulateur Global)", [100, 1000, 10000, 50000], value=10000)
+jackpot_fixe = st.sidebar.select_slider("Jackpot fixe (€)", [100000, 200000, 300000, 400000, 500000, 600000, 700000], value=300000)
 
 if st.session_state.grilles_filtrees:
-    st.sidebar.success(f"✅ {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s) en mémoire")
-    if st.sidebar.button("🗑️ Effacer mes grilles filtrées"):
+    st.sidebar.success(f"✅ {len(st.session_state.grilles_filtrees)} grille(s) en mémoire")
+    if st.sidebar.button("🗑️ Effacer les grilles"):
         st.session_state.grilles_filtrees = []
         st.rerun()
 
-# --- ONGLETS ---
-tab_gen, tab1, tab2, tab3 = st.tabs([
-    "🎯 Générateur Filtré",
-    "📊 Rangs & Probabilités",
-    "💶 Simulateur Global",
-    "📅 Journée du Samedi"
-])
+tab_gen, tab1, tab2, tab3 = st.tabs(["🎯 Générateur Filtré", "📊 Rangs & Gains", "💶 Simulateur Global", "📅 Samedi (7 tirages)"])
 
-# === ONGLET 1 : GÉNÉRATEUR FILTRÉ ===
+# === ONGLET 1 : GÉNÉRATEUR ===
 with tab_gen:
-    st.subheader("Générateur de grilles optimisées (Filtres statistiques)")
-    st.markdown(
-        "La moyenne mathématique d'un tirage Crescendo (10 numéros parmi 25) se situe autour de "
-        "**4 à 6 numéros pairs**, **4 à 6 petits numéros (1–12)** et une **somme totale proche de 130**."
-    )
+    st.subheader("Générateur de grilles avec filtres statistiques")
+    c1, c2 = st.columns(2)
+    with c1:
+        pairs_ok = st.multiselect("Numéros PAIRS autorisés", list(range(11)), default=[4, 5, 6])
+        petits_ok = st.multiselect("PETITS numéros (1–12) autorisés", list(range(11)), default=[4, 5, 6])
+    with c2:
+        somme_ok = st.slider("Somme des 10 numéros (Moyenne = 130)", 55, 205, (110, 150), step=5)
+        max_c = st.selectbox("Suite consécutive max", [2, 3, 4, 5, 10], index=1)
+        lettre_mode = st.selectbox("Lettre bonus", ["Aléatoire"] + LETTRES_FDJ)
 
-    col_f1, col_f2 = st.columns(2)
-    with col_f1:
-        pairs_choisis = st.multiselect(
-            "Nombre de numéros PAIRS autorisés (sur 10)",
-            options=list(range(11)),
-            default=[4, 5, 6]
-        )
-        petits_choisis = st.multiselect(
-            "Nombre de PETITS numéros (1 à 12) autorisés",
-            options=list(range(11)),
-            default=[4, 5, 6]
-        )
-
-    with col_f2:
-        somme_range = st.slider(
-            "Plage de la SOMME des 10 numéros (Min : 55 | Max : 205)",
-            min_value=55, max_value=205, value=(110, 150), step=5
-        )
-        c_sub1, c_sub2 = st.columns(2)
-        with c_sub1:
-            max_consec_autorise = st.selectbox(
-                "Suite consécutive max",
-                options=[2, 3, 4, 5, 10],
-                index=1,
-                format_func=lambda x: f"Max {x} numéros qui se suivent" if x < 10 else "Aucune limite"
-            )
-        with c_sub2:
-            choix_lettre = st.selectbox(
-                "Lettre bonus",
-                options=["Aléatoire (S,A,M,E,D,I)"] + LETTRES_FDJ
-            )
-
-    if st.button("✨ Générer mes grilles filtrées", type="primary", use_container_width=True):
-        if not pairs_choisis or not petits_choisis:
-            st.error("Veuillez sélectionner au moins une valeur pour les numéros pairs et les petits numéros.")
-        else:
-            grilles_gen, essais = generer_grilles_filtrees(
-                nb_grilles, pairs_choisis, petits_choisis, somme_range, max_consec_autorise, choix_lettre
-            )
-            if len(grilles_gen) < nb_grilles:
-                st.warning(f"Seulement {len(grilles_gen)} grille(s) trouvée(s) après {essais:,} essais.")
-            st.session_state.grilles_filtrees = grilles_gen
+    if st.button("✨ Générer mes grilles", type="primary", use_container_width=True):
+        if pairs_ok and petits_ok:
+            st.session_state.grilles_filtrees = generer_grilles(nb_grilles, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode)
             st.rerun()
+        else:
+            st.error("Sélectionnez au moins un choix pour les pairs et les petits numéros.")
 
     if st.session_state.grilles_filtrees:
-        st.markdown(f"### Vos {len(st.session_state.grilles_filtrees)} grille(s) prête(s) à jouer")
-        affichage_grilles = []
-        for idx, g in enumerate(st.session_state.grilles_filtrees, 1):
-            nums_str = " - ".join(f"{n:02d}" for n in g["nums"])
-            affichage_grilles.append({
-                "Grille": f"#{idx}",
-                "Numéros sélectionnés": nums_str,
-                "Lettre": g["lettre"],
-                "Pairs / Impairs": f"{g['pairs']}P / {10 - g['pairs']}I",
-                "Petits / Grands": f"{g['petits']} / {10 - g['petits']}",
-                "Somme": g["somme"],
-                "Suite max": g["consec"]
-            })
-        st.dataframe(pd.DataFrame(affichage_grilles), use_container_width=True, hide_index=True)
+        df_g = pd.DataFrame([{
+            "Grille": f"#{i}",
+            "Numéros": " - ".join(f"{n:02d}" for n in g["nums"]),
+            "Lettre": g["lettre"],
+            "Pairs/Impairs": f"{g['pairs']}P / {10-g['pairs']}I",
+            "Petits/Grands": f"{g['petits']} / {10-g['petits']}",
+            "Somme": g["somme"]
+        } for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
+        st.dataframe(df_g, use_container_width=True, hide_index=True)
 
-# === ONGLET 2 : TABLEAU OFFICIEL ===
+# === ONGLET 2 : RANGS OFFICIELS ===
 with tab1:
-    st.subheader("Tableau officiel des 10 rangs de gains (mise : 1 €)")
-    rangs_data = []
-    details_rangs = [
-        ("Rang 1 (Jackpot)", 10, None, f"{jackpot_moyen:,} €".replace(",", " ")),
-        ("Rang 2", 9, True, "1 000 €"),
-        ("Rang 3", 9, False, "500 €"),
-        ("Rang 4", 8, True, "100 €"),
-        ("Rang 5", 8, False, "50 €"),
-        ("Rang 6", 7, True, "14 €"),
-        ("Rang 7", 7, False, "7 €"),
-        ("Rang 8", 6, True, "2 €"),
-        ("Rang 9", 6, False, "1 €"),
-        ("Rang 10 (Remboursement)", "0 à 5", True, "1 €"),
+    st.subheader("Les 10 rangs officiels FDJ (mise : 1 €)")
+    rangs = [
+        ("Rang 1 (Jackpot)", 10, None, f"{jackpot_fixe:,} €".replace(",", " ")),
+        ("Rang 2", 9, True, "1 000 €"), ("Rang 3", 9, False, "500 €"),
+        ("Rang 4", 8, True, "100 €"), ("Rang 5", 8, False, "50 €"),
+        ("Rang 6", 7, True, "14 €"), ("Rang 7", 7, False, "7 €"),
+        ("Rang 8", 6, True, "2 €"), ("Rang 9", 6, False, "1 €"),
+        ("Rang 10 (Remboursement)", "0 à 5", True, "1 €")
     ]
+    rows = []
+    for nom, nums, let, gain_txt in rangs:
+        p = proba_k(10) if nums == 10 else (sum(proba_k(k) for k in range(6)) / 6 if nums == "0 à 5" else proba_k(nums) * (1/6 if let else 5/6))
+        rows.append({"Rang": nom, "Bons numéros": f"{nums}/10", "Lettre": "Indifférent" if let is None else ("Oui" if let else "Non"), "Gain": gain_txt, "1 chance sur": f"{round(1/p):,}".replace(",", " ")})
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
-    p_lettre = 1 / NB_LETTRES
-    for nom_rang, nums, lettre, gain_txt in details_rangs:
-        if nums == 10:
-            p = proba_exacte_numeros(10)
-        elif nums == "0 à 5":
-            p = sum(proba_exacte_numeros(k) for k in range(6)) * p_lettre
-        else:
-            p = proba_exacte_numeros(nums) * (p_lettre if lettre else (1 - p_lettre))
-
-        rangs_data.append({
-            "Rang": nom_rang,
-            "Bons numéros": f"{nums} / 10",
-            "Lettre gagnante": "Indifférent" if lettre is None else ("Oui" if lettre else "Non"),
-            "Gain": gain_txt,
-            "Probabilité (%)": round(p * 100, 4),
-            "1 chance sur...": f"{round(1/p):,}".replace(",", " ")
-        })
-
-    st.dataframe(pd.DataFrame(rangs_data), use_container_width=True, hide_index=True)
-
-# === ONGLET 3 : SIMULATEUR GLOBAL MONTE-CARLO ===
+# === ONGLET 3 : SIMULATEUR GLOBAL ===
 with tab2:
-    utiliser_filtrees = False
-    if st.session_state.grilles_filtrees:
-        utiliser_filtrees = st.checkbox(
-            f"Utiliser mes {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s) du générateur",
-            value=True,
-            key="chk_global"
-        )
+    use_f = st.checkbox(f"Utiliser mes {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s)", value=True, key="g_chk") if st.session_state.grilles_filtrees else False
+    nb_g = len(st.session_state.grilles_filtrees) if use_f else nb_grilles
+    mise_tot = nb_g * PRIX_GRILLE * nb_simu
+    st.subheader(f"Simulation sur {nb_simu:,} tirages (Mise : {mise_tot:,.0f} €)".replace(",", " "))
 
-    nb_grilles_simu = len(st.session_state.grilles_filtrees) if utiliser_filtrees else nb_grilles
-    mise_totale = nb_grilles_simu * PRIX_GRILLE * nb_simulations
+    if st.button("🚀 Lancer la simulation", type="primary", use_container_width=True):
+        grilles = [(set(g["nums"]), g["lettre"]) for g in st.session_state.grilles_filtrees] if use_f else [(set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)) for _ in range(nb_grilles)]
+        tot_gains, gag = 0.0, 0
+        cats = {"1 €": 0, "2 €": 0, "7-14 €": 0, "50-100 €": 0, "500-1000 €": 0, "Jackpot": 0}
+        for _ in range(nb_simu):
+            t_nums, t_let = set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)
+            for gn, gl in grilles:
+                gain = calculer_gain(len(gn & t_nums), gl == t_let, jackpot_fixe)
+                if gain > 0:
+                    tot_gains += gain
+                    gag += 1
+                    k = "1 €" if gain == 1 else ("2 €" if gain == 2 else ("7-14 €" if gain in (7, 14) else ("50-100 €" if gain in (50, 100) else ("500-1000 €" if gain in (500, 1000) else "Jackpot"))))
+                    cats[k] += 1
+        net = tot_gains - mise_tot
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Mise", f"{mise_tot:,.0f} €".replace(",", " "))
+        m2.metric("Gains", f"{tot_gains:,.0f} €".replace(",", " "))
+        m3.metric("Bilan Net", f"{net:+,.0f} €".replace(",", " "), delta=f"TRJ : {(tot_gains/mise_tot)*100:.1f}%")
+        m4.metric("Taux de gain", f"{(gag/(nb_simu*nb_g))*100:.2f}%")
+        st.bar_chart(pd.DataFrame({"Gain": list(cats.keys()), "Occurrences": list(cats.values())}).set_index("Gain"))
 
-    st.subheader(f"Bilan sur {nb_simulations:,} tirages ({nb_grilles_simu} grille(s)/tirage — Mise : {mise_totale:,.0f} €)".replace(",", " "))
+# === ONGLET 4 : JOURNÉE DU SAMEDI ===
+with tab3:
+    use_fs = st.checkbox(f"Jouer mes {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s)", value=True, key="s_chk") if st.session_state.grilles_filtrees else False
+    affluence = st.slider("Grilles jouées en France par tirage", 50000, 1000000, 350000, step=50000)
+    nb_gs = len(st.session_state.grilles_filtrees) if use_fs else nb_grilles
 
-    if st.button("🚀 Lancer la simulation globale", type="primary", use_container_width=True):
-        if utiliser_filtrees:
-            mes_grilles = [(set(g["nums"]), g["lettre"]) for g in st.session_state.grilles_filtrees]
-        else:
-            mes_grilles = [
-                (set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ))
-                for _ in range(nb_grilles)
-            ]
-
-        total_gains = 0.0
-        grilles_gagnantes = 0
-        gains_par_categorie = {
-            "1 € (Rang 9 & 10)": 0,
-            "2 € (Rang 8)": 0,
-            "7 € à 14 € (Rang 6 & 7)": 0,
-            "50 € à 100 € (Rang 4 & 5)": 0,
-            "500 € à 1 000 € (Rang 2 & 3)": 0,
-            "Jackpot (Rang 1)": 0
-        }
-
-        progress_bar = st.progress(0)
-        step_progress = max(1, nb_simulations // 20)
-
-        for i in range(nb_simulations):
+    if st.button("🗓️ Simuler mon samedi (7 tirages)", type="primary", use_container_width=True):
+        jp, solde, hist = 100000.0, 0.0, []
+        grilles = [(set(g["nums"]), g["lettre"]) for g in st.session_state.grilles_filtrees] if use_fs else [(set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)) for _ in range(nb_grilles)]
+        p_fr = 1 - ((1 - (1 / TOTAL_COMBOS)) ** affluence)
+        for h in HORAIRES_SAMEDI:
+            t_nums, t_let = set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)
+            g_h, best, jp_moi = 0.0, 0, False
+            for gn, gl in grilles:
+                b = len(gn & t_nums)
+                best = max(best, b)
+                if b == 10:
+                    jp_moi = True
+                g_h += calculer_gain(b, gl == t_let, jp)
+            solde += g_h - (nb_gs * PRIX_GRILLE)
+            tombe = jp_moi or (random.random() < p_fr)
+            hist.append({"Heure": h, "Jackpot": f"{jp:,.0f} €".replace(",", " "), "Statut": "🏆 Tombé" if tombe else "📈 +100k", "Score max": f"{best}/10", "Gains": f"{g_h:.0f} €", "Solde cumulé": solde})
+            jp = 100000.0 if tombe else min(700000.0, jp + 100000.0)
+        df_s = pd.DataFrame(hist)
+        st.metric("Bilan final à 19h00", f"{solde:+,.0f} €".replace(",", " "))
+        st.dataframe(df_s, use_container_width=True, hide_index=True)
+        st.line_chart(df_s.set_index("Heure")["Solde cumulé"])
