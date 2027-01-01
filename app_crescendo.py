@@ -1,3 +1,4 @@
+import io
 import streamlit as st
 import random
 import pandas as pd
@@ -55,9 +56,22 @@ with tab_gen:
             else:
                 st.session_state.grilles_filtrees = res
                 st.rerun()
+
     if st.session_state.grilles_filtrees:
         df_g = pd.DataFrame([{"Grille": f"#{i}", "Numéros": " - ".join(f"{n:02d}" for n in g["nums"]), "Lettre": g["lettre"], "Pairs/Impairs": f"{g['pairs']}P/{10-g['pairs']}I", "Somme": g["somme"]} for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
         st.dataframe(df_g, use_container_width=True, hide_index=True)
+
+        # --- BOUTONS DE TÉLÉCHARGEMENT CSV & EXCEL ---
+        df_export = pd.DataFrame([{"Grille": i, **{f"Boule_{j+1}": n for j, n in enumerate(g["nums"])}, "Lettre": g["lettre"], "Pairs": g["pairs"], "Petits": g["petits"], "Somme": g["somme"]} for i, g in enumerate(st.session_state.grilles_filtrees, 1)])
+        col_dl1, col_dl2 = st.columns(2)
+        with col_dl1:
+            csv_data = df_export.to_csv(index=False, sep=";").encode("utf-8-sig")
+            st.download_button("📥 Télécharger en CSV (.csv)", data=csv_data, file_name="grilles_crescendo.csv", mime="text/csv", use_container_width=True)
+        with col_dl2:
+            buf_xlsx = io.BytesIO()
+            with pd.ExcelWriter(buf_xlsx, engine="openpyxl") as writer:
+                df_export.to_excel(writer, index=False, sheet_name="Grilles_Crescendo")
+            st.download_button("📊 Télécharger en Excel (.xlsx)", data=buf_xlsx.getvalue(), file_name="grilles_crescendo.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
 
 with tab_hist:
     st.subheader("Analyse d'un fichier historique officiel FDJ (.csv ou .zip)")
@@ -125,11 +139,3 @@ with tab3:
         for h in HORAIRES_SAMEDI:
             t_nums, t_let = set(random.sample(range(1, 26), 10)), random.choice(LETTRES_FDJ)
             g_h = sum(calculer_gain(len(gn & t_nums), gl == t_let, jp) for gn, gl in grilles)
-            solde += g_h - (nb_gs * PRIX_GRILLE)
-            tombe = (random.random() < p_fr) or any(len(gn & t_nums) == 10 for gn, _ in grilles)
-            hist.append({"Heure": h, "Jackpot": f"{jp:,.0f} €".replace(",", " "), "Statut": "🏆 Tombé" if tombe else "📈 +100k", "Gains": f"{g_h:.0f} €", "Solde cumulé": solde})
-            jp = 100000.0 if tombe else min(700000.0, jp + 100000.0)
-        df_sam = pd.DataFrame(hist)
-        st.metric("Bilan final à 19h00", f"{solde:+,.0f} €".replace(",", " "))
-        st.dataframe(df_sam, use_container_width=True, hide_index=True)
-        st.line_chart(df_sam.set_index("Heure")["Solde cumulé"])
