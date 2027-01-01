@@ -6,13 +6,38 @@ import pandas as pd
 # Configuration adaptée à l'écran de tablette
 st.set_page_config(page_title="Simulateur Crescendo FDJ", layout="wide")
 
-st.title("🎲 Analyse & Simulation : Crescendo FDJ")
-st.markdown("Modélisation mathématique (10 numéros parmi 25 + 1 lettre parmi 7)")
+st.title("🎲 Analyse & Gains : Crescendo FDJ")
+st.markdown("Modélisation mathématique et financière (10 numéros parmi 25 + 1 lettre parmi 6, mise : 1 €)")
 
-# --- FONCTIONS MATHÉMATIQUES ---
+# --- CONSTANTES & RÈGLEMENT OFFICIEL FDJ ---
 TOTAL_NUMS = 25
 DRAWN_NUMS = 10
-TOTAL_COMBOS = math.comb(TOTAL_NUMS, DRAWN_NUMS) # 3 268 760
+NB_LETTRES = 6  # S, A, M, E, D, I
+PRIX_GRILLE = 1.0  # 1 € par grille
+TOTAL_COMBOS = math.comb(TOTAL_NUMS, DRAWN_NUMS)  # 3 268 760
+
+# Gains fixes officiels (en €) selon (bons_numeros, bonne_lettre)
+# Note : le rang 1 (10 bons numéros) dépend du jackpot en cours (100 000 € à 700 000 €)
+GAINS_FIXES = {
+    (9, True): 1000.0,
+    (9, False): 500.0,
+    (8, True): 100.0,
+    (8, False): 50.0,
+    (7, True): 14.0,
+    (7, False): 7.0,
+    (6, True): 2.0,
+    (6, False): 1.0,
+}
+
+def calculer_gain(bons_numeros, bonne_lettre, jackpot_actuel):
+    """Calcule le gain en euros d'une grille selon le règlement FDJ"""
+    if bons_numeros == 10:
+        return float(jackpot_actuel)
+    elif bons_numeros >= 6:
+        return GAINS_FIXES[(bons_numeros, bonne_lettre)]
+    elif bonne_lettre:
+        return 1.0  # Remboursement de la grille (0 à 5 bons numéros + lettre)
+    return 0.0
 
 def proba_exacte_numeros(k):
     """Probabilité d'avoir exactement k bons numéros parmi 10"""
@@ -21,79 +46,139 @@ def proba_exacte_numeros(k):
 
 # --- BARRE LATÉRALE (CONTRÔLES TACTILES) ---
 st.sidebar.header("⚙️ Paramètres de simulation")
-nb_grilles = st.sidebar.slider("Nombre de grilles jouées", min_value=1, max_value=100, value=10, step=1)
+nb_grilles = st.sidebar.slider("Nombre de grilles jouées / tirage", min_value=1, max_value=100, value=5, step=1)
 nb_simulations = st.sidebar.select_slider(
     "Nombre de tirages à simuler",
     options=[100, 1000, 10000, 50000, 100000],
     value=10000
 )
-inclure_lettre = st.sidebar.checkbox("Simuler la lettre bonus (1 chance sur 7)", value=True)
+jackpot_moyen = st.sidebar.select_slider(
+    "Montant du Jackpot (Rang 1)",
+    options=[100000, 200000, 300000, 400000, 500000, 600000, 700000],
+    value=300000,
+    format_func=lambda x: f"{x:,} €".replace(",", " ")
+)
 
-# --- ONGLET 1 : PROBABILITÉS THÉORIQUES ---
-tab1, tab2 = st.tabs(["📊 Probabilités Exactes", "🎰 Simulateur de Tirages"])
+# --- ONGLETS ---
+tab1, tab2 = st.tabs(["📊 Rangs, Gains & Probabilités", "💶 Simulateur Financier"])
 
 with tab1:
-    st.subheader("Répartition théorique des bons numéros (sans la lettre)")
-    data_theo = []
-    for k in range(11):
-        p = proba_exacte_numeros(k)
-        chance_sur = f"1 sur {round(1/p):,}".replace(",", " ") if p > 0 else "-"
-        data_theo.append({
-            "Bons numéros": f"{k} / 10",
+    st.subheader("Tableau officiel des 10 rangs de gains (pour une mise de 1 €)")
+    
+    rangs_data = []
+    # Construction détaillée des 10 rangs officiels
+    details_rangs = [
+        ("Rang 1 (Jackpot)", 10, None, f"{jackpot_moyen:,} €".replace(",", " ")),
+        ("Rang 2", 9, True, "1 000 €"),
+        ("Rang 3", 9, False, "500 €"),
+        ("Rang 4", 8, True, "100 €"),
+        ("Rang 5", 8, False, "50 €"),
+        ("Rang 6", 7, True, "14 €"),
+        ("Rang 7", 7, False, "7 €"),
+        ("Rang 8", 6, True, "2 €"),
+        ("Rang 9", 6, False, "1 €"),
+        ("Rang 10 (Remboursement)", "0 à 5", True, "1 €"),
+    ]
+    
+    p_lettre = 1 / NB_LETTRES
+    for nom_rang, nums, lettre, gain_txt in details_rangs:
+        if nums == 10:
+            p = proba_exacte_numeros(10)
+        elif nums == "0 à 5":
+            p = sum(proba_exacte_numeros(k) for k in range(6)) * p_lettre
+        else:
+            p = proba_exacte_numeros(nums) * (p_lettre if lettre else (1 - p_lettre))
+            
+        rangs_data.append({
+            "Rang": nom_rang,
+            "Bons numéros": f"{nums} / 10",
+            "Lettre gagnante": "Indifférent" if lettre is None else ("Oui" if lettre else "Non"),
+            "Gain": gain_txt,
             "Probabilité (%)": round(p * 100, 4),
-            "1 chance sur...": chance_sur
+            "1 chance sur...": f"{round(1/p):,}".replace(",", " ")
         })
-    df_theo = pd.DataFrame(data_theo)
-    
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        st.dataframe(df_theo, use_container_width=True, hide_index=True)
-    with col2:
-        st.bar_chart(df_theo.set_index("Bons numéros")["Probabilité (%)"])
+        
+    df_rangs = pd.DataFrame(rangs_data)
+    st.dataframe(df_rangs, use_container_width=True, hide_index=True)
 
-# --- ONGLET 2 : SIMULATION MONTE-CARLO ---
 with tab2:
-    st.subheader(f"Simulation sur {nb_simulations:,} tirages ({nb_grilles} grille(s)/tirage)".replace(",", " "))
+    mise_par_tirage = nb_grilles * PRIX_GRILLE
+    mise_totale = mise_par_tirage * nb_simulations
     
-    if st.button("🚀 Lancer la simulation", type="primary", use_container_width=True):
-        # Génération de vos grilles fixes
+    st.subheader(f"Bilan sur {nb_simulations:,} tirages (Mise totale : {mise_totale:,.0f} €)".replace(",", " "))
+    
+    if st.button("🚀 Lancer la simulation financière", type="primary", use_container_width=True):
+        # Génération de vos grilles fixes (numéros + lettre parmi 1 à 6)
         mes_grilles = [
-            (set(random.sample(range(1, 26), 10)), random.randint(1, 7))
+            (set(random.sample(range(1, 26), 10)), random.randint(1, NB_LETTRES))
             for _ in range(nb_grilles)
         ]
         
-        resultats_nums = {k: 0 for k in range(11)}
+        total_gains = 0.0
         grilles_gagnantes = 0
+        gains_par_categorie = {
+            "1 € (Rang 9 & 10)": 0,
+            "2 € (Rang 8)": 0,
+            "7 € à 14 € (Rang 6 & 7)": 0,
+            "50 € à 100 € (Rang 4 & 5)": 0,
+            "500 € à 1 000 € (Rang 2 & 3)": 0,
+            "Jackpot (Rang 1)": 0
+        }
         
         progress_bar = st.progress(0)
+        step_progress = max(1, nb_simulations // 20)
+        
         for i in range(nb_simulations):
             tirage_nums = set(random.sample(range(1, 26), 10))
-            tirage_lettre = random.randint(1, 7)
+            tirage_lettre = random.randint(1, NB_LETTRES)
             
             for g_nums, g_lettre in mes_grilles:
                 bons = len(g_nums.intersection(tirage_nums))
-                resultats_nums[bons] += 1
+                a_lettre = (g_lettre == tirage_lettre)
+                gain = calculer_gain(bons, a_lettre, jackpot_moyen)
                 
-                # Condition de gain global Crescendo (6+ numéros OU la bonne lettre)
-                a_lettre = (g_lettre == tirage_lettre) if inclure_lettre else False
-                if bons >= 6 or a_lettre:
+                if gain > 0:
+                    total_gains += gain
                     grilles_gagnantes += 1
                     
-            if i % (nb_simulations // 10) == 0:
+                    if gain == 1.0:
+                        gains_par_categorie["1 € (Rang 9 & 10)"] += 1
+                    elif gain == 2.0:
+                        gains_par_categorie["2 € (Rang 8)"] += 1
+                    elif gain in (7.0, 14.0):
+                        gains_par_categorie["7 € à 14 € (Rang 6 & 7)"] += 1
+                    elif gain in (50.0, 100.0):
+                        gains_par_categorie["50 € à 100 € (Rang 4 & 5)"] += 1
+                    elif gain in (500.0, 1000.0):
+                        gains_par_categorie["500 € à 1 000 € (Rang 2 & 3)"] += 1
+                    else:
+                        gains_par_categorie["Jackpot (Rang 1)"] += 1
+                        
+            if i % step_progress == 0:
                 progress_bar.progress((i + 1) / nb_simulations)
         progress_bar.empty()
         
-        total_joue = nb_simulations * nb_grilles
-        taux_reussite = (grilles_gagnantes / total_joue) * 100
+        bilan_net = total_gains - mise_totale
+        taux_retour = (total_gains / mise_totale) * 100
+        total_grilles_jouees = nb_simulations * nb_grilles
+        taux_reussite = (grilles_gagnantes / total_grilles_jouees) * 100
         
-        # Affichage des indicateurs clés
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Grilles testées", f"{total_joue:,}".replace(",", " "))
-        m2.metric("Grilles gagnantes (tous rangs)", f"{grilles_gagnantes:,}".replace(",", " "))
-        m3.metric("Taux de gain observé", f"{taux_reussite:.2f} %", delta="Théorique : 25,51 %")
+        # --- INDICATEURS FINANCIERS ---
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Mise totale", f"{mise_totale:,.0f} €".replace(",", " "))
+        c2.metric("Gains cumulés", f"{total_gains:,.0f} €".replace(",", " "))
+        c3.metric(
+            "Bilan Net", 
+            f"{bilan_net:+,.0f} €".replace(",", " "),
+            delta=f"TRJ : {taux_retour:.1f} %",
+            delta_color="normal" if bilan_net >= 0 else "inverse"
+        )
+        c4.metric("Grilles gagnantes", f"{taux_reussite:.2f} %", delta="Théorique : 25,51 %")
         
-        df_simu = pd.DataFrame({
-            "Bons numéros": [f"{k} / 10" for k in range(11)],
-            "Occurrences": [resultats_nums[k] for k in range(11)]
+        # --- RÉPARTITION DES GAINS REMPORTÉS ---
+        st.markdown("### Répartition des lots gagnés durant la simulation")
+        df_lots = pd.DataFrame({
+            "Catégorie de gain": list(gains_par_categorie.keys()),
+            "Nombre de fois gagné": list(gains_par_categorie.values())
         })
-        st.bar_chart(df_simu.set_index("Bons numéros"))
+        st.bar_chart(df_lots.set_index("Catégorie de gain"))
