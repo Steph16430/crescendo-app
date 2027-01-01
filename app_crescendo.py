@@ -64,32 +64,27 @@ def generer_grilles_filtrees(nb, pairs_autorises, petits_autorises, plage_somme,
     """Génère des grilles respectant strictement les filtres statistiques"""
     grilles_valides = []
     tentatives = 0
-    max_tentatives = nb * 5000  # Sécurité anti-boucle infinie si les filtres sont impossibles
+    max_tentatives = nb * 5000
 
     while len(grilles_valides) < nb and tentatives < max_tentatives:
         tentatives += 1
         candidat = sorted(random.sample(range(1, TOTAL_NUMS + 1), DRAWN_NUMS))
 
-        # 1. Filtre Pairs / Impairs
         nb_pairs = sum(1 for n in candidat if n % 2 == 0)
         if nb_pairs not in pairs_autorises:
             continue
 
-        # 2. Filtre Petits (1-12) / Grands (13-25)
         nb_petits = sum(1 for n in candidat if n <= 12)
         if nb_petits not in petits_autorises:
             continue
 
-        # 3. Filtre Somme des 10 numéros (moyenne théorique = 130)
         somme = sum(candidat)
         if not (plage_somme[0] <= somme <= plage_somme[1]):
             continue
 
-        # 4. Filtre Numéros consécutifs maximum
         if max_consecutifs(candidat) > max_consec:
             continue
 
-        # Éviter les doublons dans le lot généré
         set_candidat = tuple(candidat)
         if any(tuple(g["nums"]) == set_candidat for g in grilles_valides):
             continue
@@ -188,8 +183,8 @@ with tab_gen:
                     "Élargissez un peu vos filtres pour obtenir plus de grilles."
                 )
             st.session_state.grilles_filtrees = grilles_gen
+            st.rerun()
 
-    # Affichage des grilles générées
     if st.session_state.grilles_filtrees:
         st.markdown(f"### Vos {len(st.session_state.grilles_filtrees)} grille(s) prête(s) à jouer")
         affichage_grilles = []
@@ -205,7 +200,7 @@ with tab_gen:
                 "Suite max": g["consec"]
             })
         st.dataframe(pd.DataFrame(affichage_grilles), use_container_width=True, hide_index=True)
-        st.info("💡 Ces grilles sont automatiquement enregistrées : vous pouvez maintenant les tester dans les onglets **Simulateur Global** et **Journée du Samedi** !")
+        st.info("💡 Ces grilles sont enregistrées en mémoire : ouvrez l'onglet **Simulateur Global** ou **Journée du Samedi** pour les tester !")
 
 # === ONGLET 1 : TABLEAU OFFICIEL ===
 with tab1:
@@ -250,9 +245,14 @@ with tab2:
     if st.session_state.grilles_filtrees:
         utiliser_filtrees = st.checkbox(
             f"Utiliser mes {len(st.session_state.grilles_filtrees)} grille(s) filtrée(s) du générateur",
-            value=True
+            value=True,
+            key="chk_global"
         )
 
     nb_grilles_simu = len(st.session_state.grilles_filtrees) if utiliser_filtrees else nb_grilles
     mise_totale = nb_grilles_simu * PRIX_GRILLE * nb_simulations
 
+    st.subheader(f"Bilan sur {nb_simulations:,} tirages ({nb_grilles_simu} grille(s)/tirage — Mise : {mise_totale:,.0f} €)".replace(",", " "))
+
+    if st.button("🚀 Lancer la simulation globale", type="primary", use_container_width=True):
+        if utiliser_filtrees:
