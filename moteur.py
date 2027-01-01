@@ -30,11 +30,17 @@ def max_consecutifs(g):
         m = max(m, c)
     return m
 
-def generer_grilles(nb, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode):
+def generer_grilles(nb, pairs_ok, petits_ok, somme_ok, max_c, lettre_mode, inclus=None, exclus=None):
+    inclus = set(inclus or [])
+    exclus = set(exclus or [])
+    pool = [n for n in range(1, 26) if n not in exclus and n not in inclus]
+    a_tirer = 10 - len(inclus)
+    if a_tirer < 0 or len(pool) < a_tirer:
+        return []
     res, essais = [], 0
-    while len(res) < nb and essais < nb * 5000:
+    while len(res) < nb and essais < nb * 8000:
         essais += 1
-        cand = sorted(random.sample(range(1, 26), 10))
+        cand = sorted(list(inclus) + random.sample(pool, a_tirer))
         nb_p = sum(1 for n in cand if n % 2 == 0)
         nb_pet = sum(1 for n in cand if n <= 12)
         som = sum(cand)
